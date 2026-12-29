@@ -62,11 +62,12 @@ fn bench_snorm(c: &mut Criterion) {
 
 fn bench_crc32(c: &mut Criterion) {
     let mut group = c.benchmark_group("Hardware_CRC32C");
-    let data = vec![0x5Au8; 64 * 1024];
-
-    group.bench_function("silicon_kit_crc32c_64KB", |b| {
-        b.iter(|| crc32::crc32c(black_box(&data)))
-    });
+    for kib in [24, 64, 1024] {
+        let data = vec![0x5Au8; kib * 1024];
+        group.bench_function(format!("silicon_kit_crc32c_{kib}KB"), |b| {
+            b.iter(|| crc32::crc32c(black_box(&data)))
+        });
+    }
 
     group.finish();
 }

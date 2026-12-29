@@ -6,11 +6,16 @@
 
 use crate::caps::CpuCaps;
 
+/// Minimum byte length before switching from temporal `copy_from_slice` to non-temporal
+/// streaming stores (`vmovntdq`). Below ~512 KiB (1 MiB combined read+write working set),
+/// L1/L2 cache-resident copies outperform streaming stores by 2x-6x.
+const STREAM_COPY_THRESHOLD_BYTES: usize = 512 * 1024;
+
 /// High-throughput non-temporal copy bypassing CPU caches.
 ///
 /// Automatically handles arbitrary slice alignment:
 /// 1. Copies unaligned head bytes until `dst` reaches a 32-byte alignment boundary.
-/// 2. Executes vectorized non-temporal streaming stores across the bulk 32-byte body.
+/// 2. Executes vectorized non-temporal streaming stores across the bulk 128-byte / 32-byte body.
 /// 3. Copies remainder tail bytes.
 /// 4. Emits an explicit store fence (`sfence` / `dmb`).
 #[inline]
@@ -21,8 +26,8 @@ pub fn stream_copy(src: &[u8], dst: &mut [u8]) {
         "Source and destination slices must have identical length"
     );
 
-    // Fast-path for small buffers: CPU cache is faster than stream store setup
-    if src.len() < 128 {
+    // Fast-path for cache-resident buffers: L1/L2 cache is 2x-6x faster than NT stores
+    if src.len() < STREAM_COPY_THRESHOLD_BYTES {
         dst.copy_from_slice(src);
         return;
     }
@@ -97,7 +102,7 @@ impl CpuCaps {
     #[inline(always)]
     pub fn stream_copy(&self, src: &[u8], dst: &mut [u8]) {
         assert_eq!(src.len(), dst.len());
-        if src.len() < 128 {
+        if src.len() < STREAM_COPY_THRESHOLD_BYTES {
             dst.copy_from_slice(src);
             return;
         }
@@ -130,14 +135,32 @@ unsafe fn stream_copy_auto_aligned_avx2(src: &[u8], dst: &mut [u8]) {
     }
 
     let mut offset = prefix;
-    let aligned_end = prefix + ((len - prefix) & !31);
+    let aligned_end_128 = prefix + ((len - prefix) & !127);
+    let aligned_end_32 = prefix + ((len - prefix) & !31);
+    let src_ptr = src.as_ptr();
+    let dst_raw = dst.as_mut_ptr();
 
-    // 2. Stream 32-byte chunks with destination strictly aligned
-    while offset < aligned_end {
-        // SAFETY: Pointer math and loads bounded by aligned_end <= len.
-        let chunk = unsafe { _mm256_loadu_si256(src.as_ptr().add(offset) as *const __m256i) };
-        // SAFETY: dst + offset is guaranteed 32-byte aligned by prefix calculation.
-        unsafe { _mm256_stream_si256(dst.as_mut_ptr().add(offset) as *mut __m256i, chunk) };
+    // 2a. Stream 128-byte (2 full cache lines) unrolled chunks for peak WC buffer saturation
+    while offset < aligned_end_128 {
+        // SAFETY: Pointer math and loads bounded by aligned_end_128 <= len; dst + offset is 32B aligned.
+        let c0 = unsafe { _mm256_loadu_si256(src_ptr.add(offset) as *const __m256i) };
+        let c1 = unsafe { _mm256_loadu_si256(src_ptr.add(offset + 32) as *const __m256i) };
+        let c2 = unsafe { _mm256_loadu_si256(src_ptr.add(offset + 64) as *const __m256i) };
+        let c3 = unsafe { _mm256_loadu_si256(src_ptr.add(offset + 96) as *const __m256i) };
+        unsafe {
+            _mm256_stream_si256(dst_raw.add(offset) as *mut __m256i, c0);
+            _mm256_stream_si256(dst_raw.add(offset + 32) as *mut __m256i, c1);
+            _mm256_stream_si256(dst_raw.add(offset + 64) as *mut __m256i, c2);
+            _mm256_stream_si256(dst_raw.add(offset + 96) as *mut __m256i, c3);
+        }
+        offset += 128;
+    }
+
+    // 2b. Stream remaining 32-byte chunks
+    while offset < aligned_end_32 {
+        // SAFETY: Pointer math and loads bounded by aligned_end_32 <= len; dst + offset is 32B aligned.
+        let chunk = unsafe { _mm256_loadu_si256(src_ptr.add(offset) as *const __m256i) };
+        unsafe { _mm256_stream_si256(dst_raw.add(offset) as *mut __m256i, chunk) };
         offset += 32;
     }
 
