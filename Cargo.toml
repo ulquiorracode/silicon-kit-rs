@@ -1,6 +1,6 @@
 [package]
 name = "silicon-kit"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.85"
 authors = ["ulquiorracode <ulquiorra.code@gmail.com>"]
@@ -13,9 +13,10 @@ keywords = ["simd", "intrinsics", "f16c", "streaming", "no-std"]
 categories = ["hardware-support", "no-std", "performance"]
 
 [features]
-default = ["std", "f16c", "streaming", "bits", "snorm", "crc32", "zerocopy"]
-std = []
+default = ["std", "alloc", "f16c", "streaming", "bits", "snorm", "crc32", "zerocopy"]
+std = ["alloc"]
 f16c = []
+alloc = []
 streaming = []
 bits = []
 snorm = []

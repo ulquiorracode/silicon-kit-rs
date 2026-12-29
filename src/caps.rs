@@ -22,6 +22,8 @@ impl CpuCaps {
     pub const POPCNT: u64 = 1 << 5;
     pub const SSE42: u64 = 1 << 6;
     pub const AVX512F: u64 = 1 << 7;
+    pub const NEON: u64 = 1 << 8;
+    pub const ARM_CRC: u64 = 1 << 9;
 
     /// Return an empty capability token with no hardware features enabled.
     #[inline(always)]
@@ -119,6 +121,28 @@ impl CpuCaps {
             }
         }
 
+        #[cfg(all(target_arch = "aarch64", feature = "std"))]
+        {
+            if std::arch::is_aarch64_feature_detected!("neon") {
+                flags |= Self::NEON;
+            }
+            if std::arch::is_aarch64_feature_detected!("crc") {
+                flags |= Self::ARM_CRC;
+            }
+        }
+
+        #[cfg(all(target_arch = "aarch64", not(feature = "std")))]
+        {
+            #[cfg(target_feature = "neon")]
+            {
+                flags |= Self::NEON;
+            }
+            #[cfg(target_feature = "crc")]
+            {
+                flags |= Self::ARM_CRC;
+            }
+        }
+
         Self { flags }
     }
 
@@ -160,5 +184,15 @@ impl CpuCaps {
     #[inline(always)]
     pub const fn has_avx512f(&self) -> bool {
         (self.flags & Self::AVX512F) != 0
+    }
+
+    #[inline(always)]
+    pub const fn has_neon(&self) -> bool {
+        (self.flags & Self::NEON) != 0
+    }
+
+    #[inline(always)]
+    pub const fn has_arm_crc(&self) -> bool {
+        (self.flags & Self::ARM_CRC) != 0
     }
 }

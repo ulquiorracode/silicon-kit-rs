@@ -14,6 +14,11 @@ extern crate std;
 pub mod caps;
 pub use caps::CpuCaps;
 
+#[cfg(feature = "alloc")]
+pub mod aligned;
+#[cfg(feature = "alloc")]
+pub use aligned::{AlignedBuf, CacheLineBuf, PageBuf};
+
 #[cfg(feature = "f16c")]
 pub mod f16c;
 
