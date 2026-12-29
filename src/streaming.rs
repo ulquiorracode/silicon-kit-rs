@@ -50,6 +50,88 @@ pub fn stream_copy(src: &[u8], dst: &mut [u8]) {
     dst.copy_from_slice(src);
 }
 
+/// High-throughput non-temporal copy into a statically 32-byte-aligned destination slice.
+///
+/// Because [`align_kit::AlignedSliceMut`] guarantees `(dst.as_ptr() as usize) % 32 == 0` at the
+/// type level, this path eliminates the runtime alignment check and scalar head prologue.
+#[cfg(feature = "align-kit")]
+#[inline]
+pub fn stream_copy_aligned(src: &[u8], mut dst: align_kit::AlignedSliceMut<'_, 32>) {
+    let dst_slice = dst.as_mut_slice();
+    assert_eq!(
+        src.len(),
+        dst_slice.len(),
+        "Source and destination slices must have identical length"
+    );
+
+    if src.len() < STREAM_COPY_THRESHOLD_BYTES {
+        dst_slice.copy_from_slice(src);
+        return;
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    {
+        #[cfg(target_feature = "avx2")]
+        {
+            // SAFETY: `AlignedSliceMut<32>` guarantees 32-byte alignment of `dst_slice`.
+            return unsafe { stream_copy_prealigned_avx2(src, dst_slice) };
+        }
+
+        #[cfg(all(feature = "std", not(target_feature = "avx2")))]
+        {
+            if std::is_x86_feature_detected!("avx2") {
+                // SAFETY: AVX2 verified at runtime and `AlignedSliceMut<32>` guarantees alignment.
+                return unsafe { stream_copy_prealigned_avx2(src, dst_slice) };
+            }
+        }
+    }
+
+    dst_slice.copy_from_slice(src);
+}
+
+#[cfg(all(target_arch = "x86_64", feature = "align-kit"))]
+#[target_feature(enable = "avx2")]
+unsafe fn stream_copy_prealigned_avx2(src: &[u8], dst: &mut [u8]) {
+    use core::arch::x86_64::*;
+
+    let len = src.len();
+    let mut offset = 0usize;
+    let aligned_end_128 = len & !127;
+    let aligned_end_32 = len & !31;
+    let src_ptr = src.as_ptr();
+    let dst_raw = dst.as_mut_ptr();
+
+    while offset < aligned_end_128 {
+        // SAFETY: `offset + 128 <= len`, and caller guarantees `dst_raw` is 32-byte aligned.
+        let c0 = unsafe { _mm256_loadu_si256(src_ptr.add(offset) as *const __m256i) };
+        let c1 = unsafe { _mm256_loadu_si256(src_ptr.add(offset + 32) as *const __m256i) };
+        let c2 = unsafe { _mm256_loadu_si256(src_ptr.add(offset + 64) as *const __m256i) };
+        let c3 = unsafe { _mm256_loadu_si256(src_ptr.add(offset + 96) as *const __m256i) };
+        unsafe {
+            _mm256_stream_si256(dst_raw.add(offset) as *mut __m256i, c0);
+            _mm256_stream_si256(dst_raw.add(offset + 32) as *mut __m256i, c1);
+            _mm256_stream_si256(dst_raw.add(offset + 64) as *mut __m256i, c2);
+            _mm256_stream_si256(dst_raw.add(offset + 96) as *mut __m256i, c3);
+        }
+        offset += 128;
+    }
+
+    while offset < aligned_end_32 {
+        // SAFETY: `offset + 32 <= len`, and caller guarantees `dst_raw` is 32-byte aligned.
+        let c = unsafe { _mm256_loadu_si256(src_ptr.add(offset) as *const __m256i) };
+        unsafe {
+            _mm256_stream_si256(dst_raw.add(offset) as *mut __m256i, c);
+        }
+        offset += 32;
+    }
+
+    if offset < len {
+        dst[offset..].copy_from_slice(&src[offset..]);
+    }
+
+    _mm_sfence();
+}
+
 /// Explicit memory store fence (`sfence`) ensuring all prior streaming stores are globally visible.
 #[inline(always)]
 pub fn sfence() {
