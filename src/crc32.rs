@@ -18,16 +18,25 @@ fn has_pclmulqdq() -> bool {
 /// falling back to software bitwise implementation.
 #[inline]
 pub fn crc32c(data: &[u8]) -> u32 {
+    crc32c_append(0, data)
+}
+
+/// Continues a CRC32-C calculation from `prev_crc` over `data` using hardware acceleration when available.
+///
+/// Guarantees `crc32c_append(crc32c(a), b) == crc32c(a || b)` across all chunk boundaries.
+#[inline]
+pub fn crc32c_append(prev_crc: u32, data: &[u8]) -> u32 {
+    let init = !prev_crc;
     #[cfg(target_arch = "x86_64")]
     {
         #[cfg(target_feature = "sse4.2")]
         {
-            return unsafe { crc32c_hw_x86(data) };
+            return unsafe { crc32c_hw_x86(data, init) };
         }
         #[cfg(not(target_feature = "sse4.2"))]
         {
             if CpuCaps::detect().has_sse42() {
-                return unsafe { crc32c_hw_x86(data) };
+                return unsafe { crc32c_hw_x86(data, init) };
             }
         }
     }
@@ -36,11 +45,11 @@ pub fn crc32c(data: &[u8]) -> u32 {
     {
         #[cfg(target_feature = "crc")]
         {
-            return unsafe { crc32c_hw_arm(data) };
+            return unsafe { crc32c_hw_arm(data, init) };
         }
     }
 
-    crc32c_scalar(data, 0xFFFF_FFFFu32)
+    crc32c_scalar(data, init)
 }
 
 /// Calculate CRC32-C with pre-detected capability token.
@@ -49,7 +58,7 @@ pub fn crc32c_with_caps(data: &[u8], caps: CpuCaps) -> u32 {
     #[cfg(target_arch = "x86_64")]
     {
         if caps.has_sse42() {
-            return unsafe { crc32c_hw_x86(data) };
+            return unsafe { crc32c_hw_x86(data, 0xFFFF_FFFFu32) };
         }
     }
 
@@ -57,7 +66,7 @@ pub fn crc32c_with_caps(data: &[u8], caps: CpuCaps) -> u32 {
     {
         #[cfg(target_feature = "crc")]
         {
-            return unsafe { crc32c_hw_arm(data) };
+            return unsafe { crc32c_hw_arm(data, 0xFFFF_FFFFu32) };
         }
     }
 
@@ -66,13 +75,13 @@ pub fn crc32c_with_caps(data: &[u8], caps: CpuCaps) -> u32 {
 
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "sse4.2")]
-unsafe fn crc32c_hw_x86(data: &[u8]) -> u32 {
+unsafe fn crc32c_hw_x86(data: &[u8], init: u32) -> u32 {
     // Three independent crc32 chains hide the 3-cycle dependency latency; the
     // PCLMULQDQ merge only pays off once a whole 4 KiB block is available.
     if data.len() >= 4096 && has_pclmulqdq() {
-        return unsafe { crc32c_hw_x86_4k(data) };
+        return unsafe { crc32c_hw_x86_4k(data, init) };
     }
-    unsafe { crc32c_hw_x86_serial(data) }
+    unsafe { crc32c_hw_x86_serial(data, init) }
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -86,10 +95,10 @@ unsafe fn read_u64(ptr: *const u8) -> u64 {
 /// the serial hardware chain.
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "sse4.2,pclmulqdq")]
-unsafe fn crc32c_hw_x86_4k(data: &[u8]) -> u32 {
+unsafe fn crc32c_hw_x86_4k(data: &[u8], init: u32) -> u32 {
     use core::arch::x86_64::{_mm_crc32_u8, _mm_crc32_u64};
 
-    let mut crc = 0xFFFF_FFFFu64;
+    let mut crc = u64::from(init);
     let mut offset = 0;
 
     while offset + 4096 <= data.len() {
@@ -162,9 +171,9 @@ unsafe fn crc32c_block_4096(acc: u32, buf: *const u8) -> u32 {
 
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "sse4.2")]
-unsafe fn crc32c_hw_x86_serial(data: &[u8]) -> u32 {
+unsafe fn crc32c_hw_x86_serial(data: &[u8], init: u32) -> u32 {
     use core::arch::x86_64::*;
-    let mut crc = 0xFFFF_FFFFu64;
+    let mut crc = u64::from(init);
     let mut offset = 0;
     let len = data.len();
 
@@ -185,9 +194,9 @@ unsafe fn crc32c_hw_x86_serial(data: &[u8]) -> u32 {
 
 #[cfg(target_arch = "aarch64")]
 #[target_feature(enable = "crc")]
-unsafe fn crc32c_hw_arm(data: &[u8]) -> u32 {
+unsafe fn crc32c_hw_arm(data: &[u8], init: u32) -> u32 {
     use core::arch::aarch64::*;
-    let mut crc = 0xFFFF_FFFFu32;
+    let mut crc = init;
     let mut offset = 0;
     let len = data.len();
 
@@ -229,6 +238,9 @@ mod tests {
     fn known_vector() {
         assert_eq!(crc32c(b"123456789"), 0xE306_9283);
         assert_eq!(reference(b"123456789"), 0xE306_9283);
+        // Streaming append parity across split boundaries
+        assert_eq!(crc32c_append(crc32c(b"1234"), b"56789"), 0xE306_9283);
+        assert_eq!(crc32c_append(crc32c(b""), b"123456789"), 0xE306_9283);
     }
 
     #[test]

@@ -28,3 +28,6 @@ pub mod snorm;
 
 #[cfg(feature = "crc32")]
 pub mod crc32;
+
+#[cfg(feature = "hash")]
+pub mod hash;

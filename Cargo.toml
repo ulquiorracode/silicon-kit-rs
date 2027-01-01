@@ -1,6 +1,6 @@
 [package]
 name = "silicon-kit"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.85"
 authors = ["ulquiorracode <ulquiorra.code@gmail.com>"]
@@ -13,19 +13,20 @@ keywords = ["simd", "intrinsics", "f16c", "streaming", "no-std"]
 categories = ["hardware-support", "no-std", "performance"]
 
 [features]
-default = ["std", "f16c", "streaming", "bits", "snorm", "crc32", "zerocopy"]
+default = ["std", "f16c", "streaming", "bits", "snorm", "crc32", "hash", "zerocopy"]
 std = []
 f16c = []
 streaming = []
 bits = []
 snorm = []
 crc32 = []
+hash = []
 zerocopy = ["dep:zerocopy"]
 align-kit = ["dep:align-kit"]
 
 [dependencies]
 zerocopy = { version = "0.8", default-features = false, features = ["derive"], optional = true }
-align-kit = { git = "https://github.com/ulquiorracode/align-kit-rs.git", branch = "dev", default-features = false, optional = true }
+align-kit = { git = "https://github.com/ulquiorracode/align-kit-rs.git", tag = "v0.1.0", default-features = false, optional = true }
 
 [dev-dependencies]
 criterion = { version = "0.5", default-features = false, features = ["cargo_bench_support", "plotters"] }

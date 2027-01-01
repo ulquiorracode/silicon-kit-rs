@@ -12,6 +12,11 @@ dependencies = [
 ]
 
 [[package]]
+name = "align-kit"
+version = "0.1.0"
+source = "git+https://github.com/ulquiorracode/align-kit-rs.git?tag=v0.1.0#62f08e5f28f9af7457225d38b30c2151ba3daf22"
+
+[[package]]
 name = "anes"
 version = "0.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -638,8 +643,9 @@ dependencies = [
 
 [[package]]
 name = "silicon-kit"
-version = "0.1.1"
+version = "0.4.0"
 dependencies = [
+ "align-kit",
  "criterion",
  "proptest",
  "zerocopy",
