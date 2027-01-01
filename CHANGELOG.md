@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2027-01-01
+
+### Added
+
+- **Unified deterministic `#![no_std]` hashing (`src/hash.rs`, `feature = "hash"`)**: added `splitmix64`, `fnv1a64`, `fnv1a64_append`, and little-endian `wyhash64` for binary-format-stable ecosystem hashing.
+- **Streaming hardware CRC32-C (`src/crc32.rs`)**: added `crc32c_append(prev_crc, data)` supporting zero-copy multi-slice checksumming across SSE4.2/PCLMULQDQ, ARMv8 CRC32, and scalar fallback.
+- **L1 Read Prefetch (`src/streaming.rs`)**: added `prefetch_read_l1(ptr)` for MLP-friendly batched lookups.
+
+### Changed
+
+- Pinned optional `align-kit` dependency to SemVer tag `v0.1.0`.
+- Bumped version from `0.3.0` to `0.4.0`.
+
 ## [0.3.0] - 2026-12-30
 
 ### Added
